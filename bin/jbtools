@@ -50,6 +50,7 @@ DOWNLOAD_HOSTS = ("https://download.jetbrains.com/", "https://download-cdn.jetbr
 FEED_LIMIT = 4 * 1024 * 1024
 PROGRESS_EVERY = 0.15
 CONNECT_TIMEOUT = 60
+SETTINGS_LIMIT = 64 * 1024
 
 
 class Fail(Exception):
@@ -72,8 +73,17 @@ def xdg(var, fallback):
     return Path(value) if value else home() / fallback
 
 
-def apps_dir():
+def default_apps_dir():
     return xdg("XDG_DATA_HOME", ".local/share") / "jbtools/apps"
+
+
+def apps_dir():
+    """Where the IDEs are installed: the folder set with `jbtools config
+    apps-dir`, else the default in the home folder."""
+    chosen = settings().get("apps_dir")
+    if isinstance(chosen, str) and chosen.startswith("/"):
+        return Path(chosen)
+    return default_apps_dir()
 
 
 def cache_dir():
@@ -86,6 +96,21 @@ def config_dir():
 
 def desktop_file(id):
     return xdg("XDG_DATA_HOME", ".local/share") / f"applications/jbtools-{id}.desktop"
+
+
+def settings_file():
+    return config_dir() / "jbtools/config.json"
+
+
+def settings():
+    """jbtools' own settings, from ~/.config/jbtools/config.json. A missing or
+    unreadable file means the defaults."""
+    try:
+        with open(settings_file(), "rb") as f:
+            value = json.loads(f.read(SETTINGS_LIMIT))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def product(id):
@@ -248,7 +273,9 @@ def installed(id):
 
 def running():
     """The IDEs with a process running out of their install folder."""
-    apps = str(apps_dir()).rstrip("/") + "/"
+    # /proc gives the real path of an executable, so compare with the real
+    # folder: the IDEs may sit behind a symlink.
+    apps = os.path.realpath(apps_dir()).rstrip("/") + "/"
     ids = set()
     try:
         pids = [name for name in os.listdir("/proc") if name.isascii() and name.isdigit()]
@@ -940,10 +967,130 @@ def vmoptions(args):
         raise Fail("usage: jbtools vmoptions show | apply | heap <default|ide> <size|none> | edit <default|ide>")
 
 
+# ---- Settings ----------------------------------------------------------------
+#
+# ~/.config/jbtools/config.json holds jbtools' own settings. So far that is one:
+# "apps_dir", the folder the IDEs are installed in, for keeping them on another
+# drive. Without it they go to the default folder in the home folder. Changing
+# it takes the installed IDEs along.
+
+def show_config():
+    emit({"apps_dir": str(apps_dir()), "default_apps_dir": str(default_apps_dir()),
+          "custom": apps_dir() != default_apps_dir()})
+
+
+def move_tree(source, target):
+    """Moves an IDE's folder, across drives too. The target appears only once
+    it is whole, and the source goes only after that."""
+    try:
+        source.rename(target)
+        return
+    except OSError:
+        pass  # Another drive, most likely: copy instead.
+    staging = target.with_name(f".{target.name}.moving")
+    shutil.rmtree(staging, ignore_errors=True)
+    try:
+        shutil.copytree(source, staging, symlinks=True)
+        staging.rename(target)
+    except (OSError, shutil.Error) as error:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise Fail(f"Could not move {source.name}: {error}")
+    shutil.rmtree(source, ignore_errors=True)
+
+
+def set_apps_dir(value):
+    if not value:
+        raise Fail("usage: jbtools config apps-dir <folder|default>")
+    busy = sorted(running())
+    if busy:
+        raise Fail("Close the running IDEs first: " + ", ".join(busy))
+    previous = apps_dir()
+
+    values = settings()
+    if value == "default":
+        values.pop("apps_dir", None)
+        folder = default_apps_dir()
+    else:
+        value = os.path.expanduser(value)
+        if not value.startswith("/"):
+            raise Fail(f"Not an absolute folder: {value}")
+        folder = Path(os.path.normpath(value))
+        if "\n" in str(folder) or len(str(folder)) > 1024:
+            raise Fail("Not a usable folder name")
+        values["apps_dir"] = str(folder)
+
+    same = os.path.realpath(folder) == os.path.realpath(previous)
+    moving = [] if same else [p for p in PRODUCTS if installed_at(previous / p.id) is not None]
+    for p in moving:
+        if (folder / p.id).exists():
+            raise Fail(f"{folder / p.id} already exists: move or remove it first")
+        inside = os.path.realpath(previous / p.id).rstrip("/") + "/"
+        if (os.path.realpath(folder).rstrip("/") + "/").startswith(inside):
+            raise Fail(f"{folder} lies inside the folder of {p.name}")
+
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise Fail(f"{folder}: {error}")
+    if not os.access(folder, os.W_OK | os.X_OK):
+        raise Fail(f"{folder}: not writable")
+
+    # The IDEs first, the setting last: if one cannot be moved, the ones
+    # already across go back and nothing has changed.
+    moved = []
+    try:
+        for p in moving:
+            emit({"event": "phase", "id": p.id, "phase": "move"})
+            move_tree(previous / p.id, folder / p.id)
+            moved.append(p)
+    except Fail:
+        for p in moved:
+            try:
+                move_tree(folder / p.id, previous / p.id)
+            except Fail:
+                pass
+        raise
+
+    path = settings_file()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if values:
+            temporary = path.with_name(path.name + ".new")
+            temporary.write_text(json.dumps(values, indent=2) + "\n")
+            os.replace(temporary, path)
+        else:
+            path.unlink(missing_ok=True)
+    except OSError as error:
+        raise Fail(f"{path}: {error}")
+
+    # Launcher entries name the IDE's folder.
+    for p in moved:
+        now = installed(p.id)
+        if now is not None:
+            write_desktop_file(p, now)
+    try:
+        previous.rmdir()  # Only if nothing else is left in it.
+    except OSError:
+        pass
+    emit({"event": "done", "action": "config", "apps_dir": str(folder),
+          "previous": str(previous), "moved": [p.id for p in moved]})
+
+
+def config(args):
+    arg = args + ["", ""]
+    if arg[0] == "show":
+        show_config()
+    elif arg[0] == "apps-dir":
+        set_apps_dir(arg[1])
+    else:
+        raise Fail("usage: jbtools config show | apps-dir <folder|default>")
+
+
 # ---- Main --------------------------------------------------------------------
 
 USAGE = ("usage: jbtools list [--offline] | install <ide> | update <ide> | remove <ide> | launch <ide> | "
-         "projects | open <ide> <path> | clean [--dry-run] | vmoptions ...")
+         "projects | open <ide> <path> | clean [--dry-run] | vmoptions ... | config show | "
+         "config apps-dir <folder|default>")
 
 
 def main(args):
@@ -959,6 +1106,7 @@ def main(args):
         "projects": projects,
         "clean": lambda: clean("--dry-run" in args),
         "vmoptions": lambda: vmoptions(args[1:]),
+        "config": lambda: config(args[1:]),
     }
     if command not in commands:
         print(USAGE, file=sys.stderr)

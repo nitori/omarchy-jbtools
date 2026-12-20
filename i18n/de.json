@@ -66,5 +66,8 @@
   "clean.confirm": "Erneut klicken, um %1 zu löschen",
   "clean.nothing": "Nichts aufzuräumen",
   "clean.hint": "Caches und Plugins, die ältere Versionen hinterlassen haben. Einstellungen bleiben erhalten.",
-  "clean.kept": "%1 bleiben, bis die neue Version gestartet wurde, damit sie noch aus der alten importieren kann."
+  "clean.kept": "%1 bleiben, bis die neue Version gestartet wurde, damit sie noch aus der alten importieren kann.",
+  "location.title": "Installationsort",
+  "location.hint": "Der Ordner, in dem die IDEs installiert werden. Ordner eingeben und Enter drücken; leer lassen für den üblichen im Home-Ordner. Installierte IDEs ziehen mit um.",
+  "location.moving": "Die installierten IDEs werden verschoben. Das kann ein paar Minuten dauern…"
 }

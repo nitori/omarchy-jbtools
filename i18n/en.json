@@ -66,5 +66,8 @@
   "clean.confirm": "Click again to delete %1",
   "clean.nothing": "Nothing to clean up",
   "clean.hint": "Caches and plugins that older versions left behind. Settings are kept.",
-  "clean.kept": "%1 kept until the new version has been started, so it can still import from the old one."
+  "clean.kept": "%1 kept until the new version has been started, so it can still import from the old one.",
+  "location.title": "Install location",
+  "location.hint": "The folder IDEs are installed in. Type a folder and press Enter; leave it empty for the usual one in your home folder. Installed IDEs move along.",
+  "location.moving": "Moving the installed IDEs. This can take a few minutes…"
 }

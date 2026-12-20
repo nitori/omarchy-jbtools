@@ -65,6 +65,12 @@ Panel {
   property bool confirmClean: false
   property string settingsError: ""
   property string settingsHover: ""
+  // Where the IDEs are installed. Changing it moves the installed ones, which
+  // takes a while across drives.
+  property string appsDir: ""
+  property string defaultAppsDir: ""
+  property bool appsDirCustom: false
+  property bool movingApps: false
 
   property int rowIndex: 0
   property bool cursorActive: false
@@ -143,6 +149,15 @@ Panel {
     }).filter(function(scope) { return /^[a-z]+$/.test(scope.id) })
   }
 
+  function applyConfig(text) {
+    var data = null
+    try { data = JSON.parse(text) } catch (e) {}
+    if (!data || typeof data !== "object") return
+    root.defaultAppsDir = clean(data.default_apps_dir, 1024)
+    root.appsDirCustom = data.custom === true
+    root.appsDir = clean(data.apps_dir, 1024)
+  }
+
   function applyCleanReport(text) {
     var data = null
     try { data = JSON.parse(text) } catch (e) {}
@@ -155,6 +170,7 @@ Panel {
   function refreshSettings() {
     if (!vmProc.running) vmProc.running = true
     if (!cleanReportProc.running) cleanReportProc.running = true
+    if (!configProc.running) configProc.running = true
   }
 
   // One settings change at a time: a heap size, an editor, a cleanup.
@@ -168,6 +184,14 @@ Panel {
 
   function setHeap(scope, size) { runSettings(["vmoptions", "heap", scope, size]) }
   function editOptions(scope) { runSettings(["vmoptions", "edit", scope]); root.close() }
+
+  // An empty folder means the default one.
+  function setAppsDir(folder) {
+    if (settingsProc.running) return
+    if (folder === (root.appsDirCustom ? root.appsDir : "")) return
+    runSettings(["config", "apps-dir", folder === "" ? "default" : folder])
+    root.movingApps = true
+  }
 
   function cleanUp() {
     if (root.cleanReclaimable <= 0 || settingsProc.running) return
@@ -458,6 +482,15 @@ Panel {
   }
 
   Process {
+    id: configProc
+    command: [root.helper, "config", "show"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.applyConfig(text)
+    }
+  }
+
+  Process {
     id: cleanReportProc
     command: [root.helper, "clean", "--dry-run"]
     stdout: StdioCollector {
@@ -478,6 +511,11 @@ Panel {
     onExited: function(exitCode) {
       if (exitCode !== 0 && root.settingsError === "") root.settingsError = strings.t("error.job")
       root.refreshSettings()
+      // The IDEs are somewhere else now.
+      if (root.movingApps) {
+        root.movingApps = false
+        root.refresh(true)
+      }
     }
   }
 
@@ -543,6 +581,8 @@ Panel {
       onMoveRequested: function(dx, dy) { root.moveCursor(dx, dy) }
       onActivateRequested: if (root.cursorActive) root.activate(root.rowIndex)
       onCloseRequested: root.close()
+      // While the folder is being typed, the keys are its own.
+      blocked: locationField.activeFocus
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onDeleteRequested: root.removeAtCursor()
       onTextKey: function(t) {
@@ -797,6 +837,64 @@ Panel {
                     wrapMode: Text.Wrap
                   }
                 }
+              }
+            }
+
+            PanelSeparator { foreground: root.foreground }
+
+            Column {
+              width: parent.width
+              spacing: Style.space(6)
+
+              SectionTitle { text: strings.t("location.title") }
+
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                text: strings.t("location.hint")
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.Wrap
+              }
+
+              TextField {
+                id: locationField
+                width: parent.width
+                enabled: !settingsProc.running
+                placeholderText: root.defaultAppsDir
+                foreground: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.body
+                maximumLength: 1024
+
+                // Shows the folder in use, but never rewrites what is being typed.
+                function sync() { if (!activeFocus) text = root.appsDirCustom ? root.appsDir : "" }
+                function leave() { keyCatcher.forceActiveFocus(); sync() }
+                Component.onCompleted: sync()
+                onVisibleChanged: sync()
+
+                Connections {
+                  target: root
+                  function onAppsDirChanged() { locationField.sync() }
+                  function onAppsDirCustomChanged() { locationField.sync() }
+                }
+
+                // Enter and Escape stop here, or the panel would act on them too.
+                Keys.onReturnPressed: function(event) { root.setAppsDir(text.trim()); leave(); event.accepted = true }
+                Keys.onEnterPressed: function(event) { root.setAppsDir(text.trim()); leave(); event.accepted = true }
+                Keys.onEscapePressed: function(event) { leave(); event.accepted = true }
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                visible: root.movingApps
+                width: parent.width
+                text: strings.t("location.moving")
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.Wrap
               }
             }
           }

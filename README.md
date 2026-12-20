@@ -39,12 +39,27 @@ From a keybinding or script: `omarchy-shell jbtools toggle`, `omarchy-shell jbto
 
 | What | Where |
 |------|-------|
-| IDEs | `~/.local/share/jbtools/apps/<ide>/` |
+| IDEs | `~/.local/share/jbtools/apps/<ide>/`, or the folder you set (below) |
 | Launcher entries | `~/.local/share/applications/jbtools-<ide>.desktop` |
 | Cached release feed, downloads in flight | `~/.cache/jbtools/` |
 | JVM options | `~/.config/jbtools/vmoptions/default.vmoptions` and `<ide>.vmoptions` |
+| jbtools' own settings | `~/.config/jbtools/config.json` |
 
 Removing an IDE leaves its own settings in `~/.config/JetBrains/` alone. Recent projects are read from there, for the IDEs jbtools installed.
+
+## Installing somewhere else
+
+IDEs go to `~/.local/share/jbtools/apps/` unless you say otherwise. To keep them on another drive, name the folder:
+
+```bash
+~/.config/omarchy/plugins/nitori.jbtools/bin/jbtools config apps-dir /mnt/data/jetbrains
+```
+
+`config apps-dir default` goes back to the home folder, and `config show` prints the folder in use. The setting is `apps_dir` in `~/.config/jbtools/config.json`.
+
+The same setting is in the panel, under Settings > Install location: type a folder and press Enter, or empty the field for the default.
+
+IDEs that are already installed move along, and their launcher entries with them. Close them first: the folder cannot change while one is running. Across drives this copies several gigabytes per IDE, so it takes a while. If one cannot be moved, the others go back and nothing changes. Downloads still pass through `~/.cache/jbtools/`.
 
 ## JVM options
 
@@ -71,6 +86,8 @@ jbtools vmoptions show        one JSON object: the heap and option count per sco
 jbtools vmoptions heap <default|ide> <size|none>     such as 4g or 2048m
 jbtools vmoptions edit <default|ide>                 open the options file in the editor
 jbtools vmoptions apply       write the options into each IDE's own file
+jbtools config show           one JSON object: the folder the IDEs are installed in
+jbtools config apps-dir <folder|default>             install the IDEs somewhere else, moving the installed ones
 ```
 
 Install events look like this:
