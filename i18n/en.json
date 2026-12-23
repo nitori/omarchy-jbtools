@@ -24,6 +24,7 @@
   "status.confirmRemove": "Click the bin again to remove",
   "action.refresh": "Check for new versions",
   "action.install": "Install",
+  "action.updateAll": "Update all",
   "action.update": "Update to %1",
   "action.remove": "Remove",
   "action.confirmRemove": "Click again to remove",

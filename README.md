@@ -13,13 +13,12 @@ omarchy plugin add https://github.com/nitori/omarchy-jbtools --enable
 
 `omarchy plugin update` brings it up to date later.
 
-This repository is published from the `jbtools/plugin` folder of [omarchy-tools](https://github.com/nitori/omarchy-tools), where the tests live and changes are made. Working from a clone of that, `jbtools/install.sh` links the plugin into `~/.config/omarchy/plugins/nitori.jbtools` instead; the shell does not hot-reload a linked plugin, so run `omarchy restart shell` after changing it.
-
 ## Using it
 
 Click the toolbox icon in the bar. Right-click checks for new versions.
 
 - **Tools** lists the IDEs. A dot marks one that is running: clicking it brings its window to the front, and it cannot be updated or removed until it is closed.
+  When multiple updates are available, **Update all** updates closed IDEs one at a time. Failures are reported at the end. Cancel stops the whole queue.
 - **Projects** lists what the installed IDEs opened last.
 - **Settings** sets the maximum memory for all IDEs or for one, opens the full list of JVM options in your editor (the pencil), and frees the caches and plugins of older versions.
 
@@ -102,10 +101,10 @@ Install events look like this:
 
 Downloads come only from `download.jetbrains.com`, an archive whose checksum does not match is thrown away, and unpacking refuses entries that would land outside the IDE's folder.
 
+Interrupted downloads retry automatically three times. After cancellation or a longer outage, start the install or update again to resume the same archive. If the server ignores range requests, the download starts over. Partial files remain in the cache until installation succeeds or a different release is requested for that IDE.
+
 ## Not yet
 
 - The Settings tab is mouse only; the keyboard cursor covers Tools and Projects.
 - Focusing a running IDE's window works on Hyprland only; elsewhere the launcher is run again.
 - Caches of an IDE that was removed are not cleaned up.
-- A cancelled download starts over rather than resuming.
-- Only one install runs at a time.

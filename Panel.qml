@@ -45,6 +45,9 @@ Panel {
   property double nowMs: Date.now()
 
   // The one install or removal in flight.
+  property var updateQueue: []
+  property string batchError: ""
+  readonly property var availableUpdates: ides.filter(i => i.update && !i.running && i.installed !== "")
   property string jobId: ""
   property string jobKind: ""           // "install" | "remove"
   property string jobPhase: ""          // "" | "download" | "verify" | "unpack"
@@ -275,6 +278,12 @@ Panel {
     root.confirmRemoveId = ""
     jobProc.command = [root.helper, kind, id]
     jobProc.running = true
+  }
+
+  function updateAll() {
+    if (root.jobId !== "" || jobProc.running || !root.availableUpdates.length) return
+    root.updateQueue = root.availableUpdates.map(i => i.id)
+    root.install(root.updateQueue.shift())
   }
 
   function install(id) { startJob("install", id) }
@@ -533,6 +542,9 @@ Panel {
     onExited: function(exitCode) {
       if (root.jobCancelled) root.jobError = ""
       else if (exitCode !== 0 && root.jobError === "") root.jobError = strings.t("error.job")
+      if (root.jobCancelled) root.updateQueue = []
+      if (root.jobError && (root.updateQueue.length || root.batchError))
+        root.batchError += (root.batchError ? "\n" : "") + root.jobId + ": " + root.jobError
       root.jobId = ""
       root.jobKind = ""
       root.jobPhase = ""
@@ -540,6 +552,12 @@ Panel {
       root.jobTotal = 0
       root.jobCancelled = false
       root.refresh(true)
+      if (root.updateQueue.length) {
+        Qt.callLater(function() { root.install(root.updateQueue.shift()) })
+      } else if (root.batchError) {
+        root.jobError = root.batchError
+        root.batchError = ""
+      }
     }
   }
 
@@ -620,7 +638,7 @@ Panel {
             Column {
               id: heading
               anchors.left: parent.left
-              anchors.right: refreshButton.left
+              anchors.right: updateAllButton.visible ? updateAllButton.left : refreshButton.left
               anchors.rightMargin: Style.space(12)
               anchors.verticalCenter: parent.verticalCenter
               spacing: Style.space(2)
@@ -645,6 +663,19 @@ Panel {
                 maximumLineCount: 3
                 elide: Text.ElideRight
               }
+            }
+
+            Controls.Button {
+              id: updateAllButton
+              anchors.right: refreshButton.left
+              anchors.rightMargin: Style.space(6)
+              anchors.verticalCenter: parent.verticalCenter
+              visible: root.tab === "tools" && root.updateCount > 1
+              enabled: root.jobId === "" && root.availableUpdates.length > 0
+              text: strings.t("action.updateAll")
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              onClicked: root.updateAll()
             }
 
             PanelActionButton {

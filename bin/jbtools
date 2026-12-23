@@ -9,14 +9,17 @@ Standard library only, so the plugin works as soon as it is cloned.
 """
 
 import hashlib
+import http.client
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -145,8 +148,10 @@ class Release:
         self.size = size
 
 
-def fetch(url):
+def fetch(url, offset=0):
     request = urllib.request.Request(url, headers={"User-Agent": f"jbtools/{VERSION}"})
+    if offset:
+        request.add_header("Range", f"bytes={offset}-")
     return urllib.request.urlopen(request, timeout=CONNECT_TIMEOUT)
 
 
@@ -383,21 +388,24 @@ def install(id):
         except OSError as error:
             raise Fail(f"{folder}: {error}")
 
-    archive = cache / f"{id}.tar.gz.part"
+    expected = checksum(release.checksum_link)
+    archive = cache / f"{id}.{expected}.tar.gz.part"
+    for stale in cache.glob(f"{id}.*.tar.gz.part"):
+        if stale != archive:
+            stale.unlink()
     staging = apps / f".{id}.new"
     previous = apps / f".{id}.old"
     target = apps / id
 
     def cleanup():
-        archive.unlink(missing_ok=True)
         shutil.rmtree(staging, ignore_errors=True)
 
     cleanup()
     try:
         digest = download(id, release, archive)
 
-        emit({"event": "phase", "id": id, "phase": "verify"})
-        if digest != checksum(release.checksum_link):
+        if digest != expected:
+            archive.unlink(missing_ok=True)
             raise Fail("Checksum mismatch: the download is corrupt or was tampered with")
 
         unpack(id, archive, staging)
@@ -419,6 +427,7 @@ def install(id):
         except OSError as error:
             raise Fail(str(error))
         shutil.rmtree(previous, ignore_errors=True)
+        archive.unlink(missing_ok=True)
     finally:
         cleanup()
 
@@ -435,42 +444,63 @@ def progress(id, phase, done, total):
 
 
 def download(id, release, to):
-    """Streams the archive to disk, reporting progress, and returns its SHA-256."""
-    try:
-        response = fetch(release.link)
-    except OSError as error:
-        raise Fail(str(error))
-    with response:
-        length = response.headers.get("Content-Length", "")
-        total = int(length) if length.isascii() and length.isdigit() else release.size
-        hasher = hashlib.sha256()
-        done = 0
-        reported = time.monotonic() - PROGRESS_EVERY
+    """Retry transient failures and keep partial data for the same checksum."""
+    for attempt in range(4):
         try:
-            out = open(to, "wb")
-        except OSError as error:
-            raise Fail(f"{to}: {error}")
-        with out:
+            transfer(id, release, to)
+            break
+        except urllib.error.HTTPError as error:
+            if error.code == 416 and to.exists():
+                to.unlink()
+            elif error.code not in (408, 429) and error.code < 500:
+                raise Fail(str(error))
+            reason = str(error)
+        except (ConnectionError, TimeoutError, urllib.error.URLError, http.client.HTTPException) as error:
+            reason = str(error)
+        if attempt == 3:
+            raise Fail(f"Download interrupted: {reason}. Retry to resume.")
+        time.sleep(2 ** attempt)
+
+    emit({"event": "phase", "id": id, "phase": "verify"})
+    with to.open("rb") as archive:
+        return hashlib.file_digest(archive, "sha256").hexdigest()
+
+
+def transfer(id, release, to):
+    done = to.stat().st_size if to.exists() else 0
+    if done and done == release.size:
+        return
+    with fetch(release.link, done) as response:
+        if response.status == 206:
+            match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", response.headers.get("Content-Range", ""))
+            if not match or int(match[1]) != done or not done <= int(match[2]) < int(match[3]):
+                raise Fail("Invalid download range")
+            total = int(match[3])
+        elif response.status == 200:
+            # The server ignored Range. Never append a full response.
+            done = 0
+            total = int(response.headers.get("Content-Length", "") or release.size)
+        else:
+            raise Fail(f"Unexpected download status: {response.status}")
+
+        progress(id, "download", done, total)
+        reported = time.monotonic()
+        with to.open("ab" if done else "wb") as out:
             while True:
                 try:
                     chunk = response.read(256 * 1024)
                 except OSError as error:
-                    raise Fail(f"Download failed: {error}")
+                    raise ConnectionError(str(error)) from error
                 if not chunk:
                     break
-                try:
-                    out.write(chunk)
-                except OSError as error:
-                    raise Fail(f"{to}: {error}")
-                hasher.update(chunk)
+                out.write(chunk)
                 done += len(chunk)
                 if time.monotonic() - reported >= PROGRESS_EVERY:
                     reported = time.monotonic()
                     progress(id, "download", done, total)
+    if done < total:
+        raise ConnectionError("Download ended early")
     progress(id, "download", done, max(total, done))
-    if total > 0 and done < total:
-        raise Fail("Download ended early")
-    return hasher.hexdigest()
 
 
 def checksum(link):

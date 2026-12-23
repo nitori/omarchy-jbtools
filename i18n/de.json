@@ -24,6 +24,7 @@
   "status.confirmRemove": "Zum Entfernen erneut auf den Papierkorb klicken",
   "action.refresh": "Nach neuen Versionen suchen",
   "action.install": "Installieren",
+  "action.updateAll": "Alle aktualisieren",
   "action.update": "Auf %1 aktualisieren",
   "action.remove": "Entfernen",
   "action.confirmRemove": "Zum Entfernen erneut klicken",
